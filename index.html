@@ -1,0 +1,521 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rate My Taste</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+* { box-sizing:border-box; }
+
+body {
+  margin:0;
+  font-family:Arial,sans-serif;
+  background:#f7f7f2;
+  color:#202820;
+}
+
+header {
+  background:#17382c;
+  color:white;
+  padding:28px 15px;
+  text-align:center;
+}
+
+header h1 { margin:0; font-size:30px; }
+header p { margin-bottom:0; }
+
+main {
+  max-width:850px;
+  margin:25px auto;
+  padding:15px;
+}
+
+section,.shop {
+  background:white;
+  padding:20px;
+  border-radius:14px;
+  margin-bottom:18px;
+}
+
+input,select,textarea,button {
+  width:100%;
+  padding:12px;
+  margin:7px 0;
+  border:1px solid #ddd;
+  border-radius:8px;
+  font-size:15px;
+}
+
+button {
+  background:#176b48;
+  color:white;
+  border:0;
+  font-weight:bold;
+  cursor:pointer;
+}
+
+button:hover { background:#105438; }
+
+.secondary { background:#555; }
+
+.shop h3 { margin-bottom:5px; }
+
+.rating {
+  color:#e99b16;
+  font-weight:bold;
+}
+
+small { color:#777; }
+
+hr {
+  border:0;
+  border-top:1px solid #eee;
+  margin:15px 0;
+}
+
+.row {
+  display:flex;
+  gap:8px;
+}
+
+.row>* { flex:1; }
+
+.hidden { display:none; }
+
+footer {
+  text-align:center;
+  padding:20px;
+  color:#777;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>🍽️ Rate My Taste</h1>
+  <p>Your city. Your taste. Your ratings.</p>
+</header>
+
+<main>
+
+<section>
+  <h2>🔍 Find food you love</h2>
+
+  <input
+    id="search"
+    placeholder="Search food shops or areas..."
+    oninput="renderShops()"
+  >
+
+  <select id="category" onchange="renderShops()">
+    <option value="">All food categories</option>
+    <option>Street Food</option>
+    <option>Restaurant</option>
+    <option>Fast Food</option>
+    <option>Cafe</option>
+    <option>Bakery</option>
+    <option>Other</option>
+  </select>
+</section>
+
+<section>
+  <h2>👤 Account</h2>
+
+  <p id="account">Not logged in</p>
+
+  <div id="auth">
+    <input id="email" type="email" placeholder="Email address">
+
+    <input
+      id="password"
+      type="password"
+      placeholder="Password (minimum 6 characters)"
+    >
+
+    <div class="row">
+      <button onclick="signUp()">Sign Up</button>
+      <button onclick="signIn()">Login</button>
+    </div>
+  </div>
+
+  <button id="logout" class="secondary hidden"
+    onclick="signOut()">Logout</button>
+
+  <p id="message" aria-live="polite"></p>
+</section>
+
+<section id="addShop" class="hidden">
+  <h2>➕ Add a food shop</h2>
+
+  <input id="shopName" placeholder="Shop name">
+
+  <input id="area" placeholder="Area / locality">
+
+  <select id="shopCategory">
+    <option>Street Food</option>
+    <option>Restaurant</option>
+    <option>Fast Food</option>
+    <option>Cafe</option>
+    <option>Bakery</option>
+    <option>Other</option>
+  </select>
+
+  <button onclick="addShop()">Submit food shop</button>
+</section>
+
+<section>
+  <h2>🏆 Food shops in Mumbai</h2>
+  <div id="shops">Loading shops...</div>
+</section>
+
+</main>
+
+<footer>
+  © 2026 Rate My Taste | Share your food experience ❤️
+</footer>
+
+<script>
+
+// STEP 1: ADD YOUR SUPABASE DETAILS HERE
+
+const SUPABASE_URL = "YOUR_SUPABASE_PROJECT_URL";
+const SUPABASE_KEY = "YOUR_SUPABASE_PUBLISHABLE_KEY";
+
+const db = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY
+);
+
+let currentUser = null;
+let shopData = [];
+let reviewData = [];
+
+function message(text) {
+  document.getElementById("message").textContent = text;
+}
+
+// STEP 2: ACCOUNT SYSTEM
+
+async function refreshUser() {
+  const {data,error} = await db.auth.getUser();
+
+  currentUser = error ? null : data.user;
+
+  document.getElementById("account").textContent =
+    currentUser
+      ? "Logged in: " + currentUser.email
+      : "Not logged in";
+
+  document.getElementById("auth").classList.toggle(
+    "hidden",!!currentUser
+  );
+
+  document.getElementById("logout").classList.toggle(
+    "hidden",!currentUser
+  );
+
+  document.getElementById("addShop").classList.toggle(
+    "hidden",!currentUser
+  );
+}
+
+async function signUp() {
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+
+  if(!email || password.length < 6) {
+    return message("Enter a valid email and password of at least 6 characters.");
+  }
+
+  const {error} = await db.auth.signUp({
+    email,password
+  });
+
+  message(error ? error.message :
+    "Account created! Check your email to confirm registration.");
+}
+
+async function signIn() {
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+
+  const {error} = await db.auth.signInWithPassword({
+    email,password
+  });
+
+  if(error) return message(error.message);
+
+  await refreshUser();
+  await loadShops();
+
+  message("Welcome back!");
+}
+
+async function signOut() {
+  const {error} = await db.auth.signOut();
+
+  if(error) return message(error.message);
+
+  await refreshUser();
+  await loadShops();
+
+  message("Logged out.");
+}
+
+// STEP 3: ADD FOOD SHOPS
+
+async function addShop() {
+  if(!currentUser) return message("Please login first.");
+
+  const name = document.getElementById("shopName").value.trim();
+  const area = document.getElementById("area").value.trim();
+  const category = document.getElementById("shopCategory").value;
+
+  if(!name || !area) {
+    return message("Enter the shop name and area.");
+  }
+
+  const {error} = await db.from("shops").insert({
+    name,
+    area,
+    category,
+    city:"Mumbai",
+    created_by:currentUser.id
+  });
+
+  if(error) return message(error.message);
+
+  document.getElementById("shopName").value = "";
+  document.getElementById("area").value = "";
+
+  message("Food shop added successfully!");
+
+  await loadShops();
+}
+
+// STEP 4: SUBMIT FOOD AND SHOP RATINGS
+
+async function submitReview(shopId) {
+  if(!currentUser) {
+    return message("Please login to submit a review.");
+  }
+
+  const food = Number(
+    document.getElementById("food"+shopId).value
+  );
+
+  const shop = Number(
+    document.getElementById("service"+shopId).value
+  );
+
+  const comment = document.getElementById(
+    "comment"+shopId
+  ).value.trim();
+
+  const {error} = await db.from("reviews").upsert({
+    shop_id:shopId,
+    user_id:currentUser.id,
+    food_rating:food,
+    shop_rating:shop,
+    comment
+  },{
+    onConflict:"shop_id,user_id"
+  });
+
+  if(error) return message(error.message);
+
+  message("Your review has been saved!");
+
+  await loadShops();
+}
+
+// STEP 5: SECURITY FOR DISPLAYED TEXT
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g,c=>({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  })[c]);
+}
+
+function stars(n) {
+  return "★".repeat(Math.round(n)) +
+         "☆".repeat(5-Math.round(n));
+}
+
+// STEP 6: DISPLAY FOOD SHOPS AND REVIEWS
+
+function renderShops() {
+  const search = document.getElementById(
+    "search"
+  ).value.toLowerCase();
+
+  const category = document.getElementById(
+    "category"
+  ).value;
+
+  const filtered = shopData.filter(s =>
+    (s.name+" "+s.area).toLowerCase().includes(search) &&
+    (!category || s.category===category)
+  );
+
+  const container = document.getElementById("shops");
+
+  if(!filtered.length) {
+    container.textContent =
+      "No shops found yet. Be the first to add one!";
+    return;
+  }
+
+  container.innerHTML = filtered.map(s => {
+
+    const reviews = reviewData.filter(
+      r => r.shop_id===s.id
+    );
+
+    const count = reviews.length;
+
+    const food = count
+      ? reviews.reduce((a,r)=>a+r.food_rating,0)/count
+      : 0;
+
+    const service = count
+      ? reviews.reduce((a,r)=>a+r.shop_rating,0)/count
+      : 0;
+
+    return `
+      <article class="shop">
+
+        <h3>${escapeHTML(s.name)}</h3>
+
+        <small>
+          ${escapeHTML(s.category)} ·
+          ${escapeHTML(s.area)}, ${escapeHTML(s.city)}
+        </small>
+
+        <hr>
+
+        <p>🍔 Food:
+          <span class="rating">
+            ${count ? stars(food)+" "+food.toFixed(1)+"/5" : "Not rated"}
+          </span>
+        </p>
+
+        <p>🏪 Shop:
+          <span class="rating">
+            ${count ? stars(service)+" "+service.toFixed(1)+"/5" : "Not rated"}
+          </span>
+        </p>
+
+        <small>${count} customer review(s)</small>
+
+        <hr>
+
+        <h4>Customer reviews</h4>
+
+        ${
+          reviews.map(r=>`
+            <p>
+              ${stars(r.food_rating)} Food ·
+              ${stars(r.shop_rating)} Shop
+            </p>
+            <p>${escapeHTML(r.comment || "No written comment.")}</p>
+          `).join("")
+          || "<p>No reviews yet.</p>"
+        }
+
+        <hr>
+
+        ${
+          currentUser ? `
+            <h4>Share your experience</h4>
+
+            <label>Food rating</label>
+
+            <select id="food${s.id}">
+              <option value="5">⭐⭐⭐⭐⭐ 5</option>
+              <option value="4">⭐⭐⭐⭐ 4</option>
+              <option value="3">⭐⭐⭐ 3</option>
+              <option value="2">⭐⭐ 2</option>
+              <option value="1">⭐ 1</option>
+            </select>
+
+            <label>Shop rating</label>
+
+            <select id="service${s.id}">
+              <option value="5">⭐⭐⭐⭐⭐ 5</option>
+              <option value="4">⭐⭐⭐⭐ 4</option>
+              <option value="3">⭐⭐⭐ 3</option>
+              <option value="2">⭐⭐ 2</option>
+              <option value="1">⭐ 1</option>
+            </select>
+
+            <textarea
+              id="comment${s.id}"
+              placeholder="Write your honest review..."
+            ></textarea>
+
+            <button onclick="submitReview(${s.id})">
+              Submit / Update Review
+            </button>
+          ` :
+          "<small>Login to rate this food shop.</small>"
+        }
+
+      </article>
+    `;
+  }).join("");
+}
+
+// STEP 7: LOAD SHOPS AND REVIEWS FROM DATABASE
+
+async function loadShops() {
+
+  const [shops,reviews] = await Promise.all([
+
+    db.from("shops")
+      .select("*")
+      .eq("city","Mumbai")
+      .order("created_at",{ascending:false}),
+
+    db.from("reviews")
+      .select("*")
+  ]);
+
+  if(shops.error || reviews.error) {
+    document.getElementById("shops").textContent =
+      shops.error?.message || reviews.error?.message;
+    return;
+  }
+
+  shopData = shops.data;
+  reviewData = reviews.data;
+
+  renderShops();
+}
+
+// STEP 8: INITIALIZE WEBSITE
+
+(async function init() {
+  await refreshUser();
+  await loadShops();
+
+  db.auth.onAuthStateChange(() => {
+    setTimeout(async()=>{
+      await refreshUser();
+      await loadShops();
+    },0);
+  });
+})();
+
+</script>
+
+</body>
+</html>
